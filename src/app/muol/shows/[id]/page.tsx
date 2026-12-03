@@ -139,17 +139,18 @@ export default async function ShowDetailPage({ params }: { params: Promise<{ id:
   const { id } = await params;
   const supabase = await createClient();
 
-  // 공연 조회 (status 무관)
-  const { data: show } = await supabase
-    .from("shows")
-    .select("*")
-    .eq("id", id)
-    .single();
+  /* 2026-12-03 — 클릭 후 3초 멈춤 점검. 이 페이지는 조회를 하나씩 차례로 기다렸다(공연→사용자→예약요약→별점→
+   * 추천 후보→후기→내 후기→내 신고→추천 별점, 최대 9번 왕복). 서버 함수(Vercel iad1, 미국 동부)와 DB 사이를
+   * 한 번 오갈 때마다 시간이 붙어, 라이브 실측 3.7~4.2초가 걸렸다. 서로 기다릴 필요가 없는 조회는 한꺼번에 보낸다.
+   * 결과·권한 판정은 그대로다 — 순서만 바꿨다. */
+
+  // 공연 조회 (status 무관) + 현재 사용자(권한 체크 + 별점 본인 점수) — 동시에
+  const [{ data: show }, { data: { user } }] = await Promise.all([
+    supabase.from("shows").select("*").eq("id", id).single(),
+    supabase.auth.getUser(),
+  ]);
 
   if (!show) notFound();
-
-  // 현재 사용자 — 권한 체크 + 별점 본인 점수 양쪽에서 사용
-  const { data: { user } } = await supabase.auth.getUser();
 
   // 비승인 공연은 본인(organizer)이거나 관리자만 볼 수 있음
   if (show.status !== "approved") {
@@ -173,19 +174,49 @@ export default async function ShowDetailPage({ params }: { params: Promise<{ id:
    * 공연팀 명단에는 유령 신청이 쌓인다. 첫 공연이 끝나는 순간부터 바로 일어나는 일이다. */
   const ended = isEnded(show as Show, todayKey());
 
-  // 좌석 신청 확정 합계·정원·마감여부 — 매진 표시 판단용 (개별 신청자 정보는 노출 안 함)
-  let reservationSummary: ReservationSummary | null = null;
-  if (show.status === "approved" && !ended && show.use_inhouse_reservation !== false) {
-    const { data: summaryData } = await supabase.rpc("get_show_reservation_summary", { p_show_id: id });
-    reservationSummary = summaryData as ReservationSummary | null;
-  }
+  // ── 나머지 조회를 한꺼번에 보낸다 (2026-12-03) ──
+  // 예약 요약·별점·추천 후보·공개 후기·내 후기·내 신고는 서로의 결과가 필요 없다.
+  const approved = show.status === "approved";
+  const wantSummary = approved && !ended && show.use_inhouse_reservation !== false;
+  const [summaryRes, ratingsRes, candidatesRes, publicReviewsRes, mineRes, reportedRes] = await Promise.all([
+    // 좌석 신청 확정 합계·정원·마감여부 — 매진 표시 판단용 (개별 신청자 정보는 노출 안 함)
+    wantSummary
+      ? supabase.rpc("get_show_reservation_summary", { p_show_id: id })
+      : Promise.resolve({ data: null }),
+    // 별점 데이터 — 평균·개수·본인 점수
+    supabase.from("ratings").select("score, user_id").eq("show_id", id),
+    // 추천 공연 후보 — 승인된 다른 공연
+    approved
+      ? supabase.from("shows").select("*").eq("status", "approved").neq("id", show.id)
+      : Promise.resolve({ data: null }),
+    // 후기 — 공개
+    approved
+      ? supabase
+          .from("reviews")
+          .select("id, show_id, user_id, body, status, report_count, created_at, profiles!inner(name)")
+          .eq("show_id", id)
+          .eq("status", "public")
+          .order("created_at", { ascending: false })
+          .limit(50)
+      : Promise.resolve({ data: null }),
+    // 본인 후기 (status 무관) — 수정·삭제 가능하도록
+    approved && user
+      ? supabase
+          .from("reviews")
+          .select("id, show_id, user_id, body, status, report_count, created_at")
+          .eq("show_id", id)
+          .eq("user_id", user.id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
+    // 본인 신고 review_id 목록 — reportedByMe 판정
+    approved && user
+      ? supabase.from("review_reports").select("review_id").eq("reporter_id", user.id)
+      : Promise.resolve({ data: null }),
+  ]);
 
-  // 별점 데이터 — 평균·개수·본인 점수
-  const { data: ratingsData } = await supabase
-    .from("ratings")
-    .select("score, user_id")
-    .eq("show_id", id);
-  const ratings = (ratingsData as { score: number; user_id: string }[] | null) ?? [];
+  const reservationSummary = (summaryRes.data as ReservationSummary | null) ?? null;
+
+  const ratings = (ratingsRes.data as { score: number; user_id: string }[] | null) ?? [];
   const ratingCount = ratings.length;
   const ratingAvg = ratingCount > 0
     ? ratings.reduce((sum, r) => sum + r.score, 0) / ratingCount
@@ -197,17 +228,11 @@ export default async function ShowDetailPage({ params }: { params: Promise<{ id:
   // 추천 공연 — 같은 학교(+3) / 같은 공연자(+3) / 같은 장르(+2) / 같은 지역(+1)
   // 진행 중·예정 + approved + 자기 자신 제외, 점수 내림차순 상위 6개
   let recommendations: Show[] = [];
-  if (show.status === "approved") {
-    const { data: candidatesRaw } = await supabase
-      .from("shows")
-      .select("*")
-      .eq("status", "approved")
-      .neq("id", show.id);
-
+  if (approved) {
     const today = todayKey();
     const currentSchool = extractSchoolName(show.school_department);
 
-    const scored = ((candidatesRaw as Show[]) ?? [])
+    const scored = ((candidatesRes.data as Show[] | null) ?? [])
       .filter((s) => !isEnded(s, today))
       .map((s) => {
         let score = 0;
@@ -230,42 +255,17 @@ export default async function ShowDetailPage({ params }: { params: Promise<{ id:
   // 후기 데이터 — 공개 + 본인 hidden/pending (수정 가능하도록)
   let reviewViews: ReviewView[] = [];
   let myReviewBody: string | null = null;
-  if (show.status === "approved") {
-    const { data: publicReviews } = await supabase
-      .from("reviews")
-      .select("id, show_id, user_id, body, status, report_count, created_at, profiles!inner(name)")
-      .eq("show_id", id)
-      .eq("status", "public")
-      .order("created_at", { ascending: false })
-      .limit(50);
+  if (approved) {
+    const myReviewRow = (mineRes.data as Review | null) ?? null;
+    myReviewBody = myReviewRow?.body ?? null;
 
-    // 본인 후기 (status 무관) — 수정·삭제 가능하도록
-    let myReviewRow: Review | null = null;
-    if (user) {
-      const { data: mine } = await supabase
-        .from("reviews")
-        .select("id, show_id, user_id, body, status, report_count, created_at")
-        .eq("show_id", id)
-        .eq("user_id", user.id)
-        .maybeSingle();
-      myReviewRow = (mine as Review | null) ?? null;
-      myReviewBody = myReviewRow?.body ?? null;
-    }
-
-    // 본인 신고 review_id 목록 — reportedByMe 판정
     const reportedSet = new Set<string>();
-    if (user) {
-      const { data: reportedRows } = await supabase
-        .from("review_reports")
-        .select("review_id")
-        .eq("reporter_id", user.id);
-      ((reportedRows as { review_id: string }[] | null) ?? []).forEach((r) =>
-        reportedSet.add(r.review_id)
-      );
-    }
+    ((reportedRes.data as { review_id: string }[] | null) ?? []).forEach((r) =>
+      reportedSet.add(r.review_id)
+    );
 
     type PublicRow = Review & { profiles: { name: string | null } | null };
-    const publicViews = ((publicReviews as PublicRow[] | null) ?? []).map((r) =>
+    const publicViews = ((publicReviewsRes.data as PublicRow[] | null) ?? []).map((r) =>
       toReviewView(r, user?.id ?? null, reportedSet)
     );
 
@@ -278,7 +278,7 @@ export default async function ShowDetailPage({ params }: { params: Promise<{ id:
     }
   }
 
-  // 추천 공연들의 별점 요약 (있을 때만 쿼리)
+  // 추천 공연들의 별점 요약 (있을 때만 쿼리) — 추천 목록이 정해져야 알 수 있어 마지막에 한 번
   let recRatingMap = new Map<string, { avg: number; count: number }>();
   if (recommendations.length > 0) {
     const recIds = recommendations.map((r) => r.id);
