@@ -64,6 +64,8 @@ export default function ChatRoom({ api, viewer, otherLabel, threadKey, header, c
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // 보내기를 누르면 서버 답을 기다리지 않고 말풍선부터 띄운다(서버·DB 왕복이 1~2초 걸린다, 2026-12-14 사장님 지적)
+  const [outbox, setOutbox] = useState<{ body: string; previews: string[] } | null>(null);
 
   const lastIdRef = useRef(0);
   const lastNewsRef = useRef(0);
@@ -151,8 +153,19 @@ export default function ChatRoom({ api, viewer, otherLabel, threadKey, header, c
     prevCount.current = messages.length;
   }, [messages]);
 
-  // 미리보기 주소 정리
-  useEffect(() => () => pending.forEach((p) => URL.revokeObjectURL(p.preview)), [pending]);
+  // 보내는 중인 말풍선이 뜨면 늘 맨 아래로 — 방금 내가 보낸 것이다
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && outbox) el.scrollTop = el.scrollHeight;
+  }, [outbox]);
+
+  // 미리보기 주소 정리 — 창을 떠날 때만. 보내는 동안 말풍선이 같은 주소를 쓰고, 실패하면 되돌려 놓는다.
+  // 빼기·보내기 성공 때는 그 자리에서 직접 푼다.
+  const pendingRef = useRef<Pending[]>([]);
+  useEffect(() => {
+    pendingRef.current = pending;
+  }, [pending]);
+  useEffect(() => () => pendingRef.current.forEach((p) => URL.revokeObjectURL(p.preview)), []);
 
   const flash = (msg: string) => {
     setNotice(msg);
@@ -205,36 +218,45 @@ export default function ChatRoom({ api, viewer, otherLabel, threadKey, header, c
 
   const onSend = async () => {
     if (!canSend) return;
+    const body = text;
+    const photos = pending;
     setSending(true);
     setError("");
+    // 입력칸은 바로 비우고 말풍선을 먼저 띄운다 — 실패하면 글과 사진을 그대로 되돌려 놓는다
+    setOutbox({ body: body.trim(), previews: photos.map((p) => p.preview) });
+    setText("");
+    setPending([]);
     try {
       const paths: string[] = [];
-      if (pending.length > 0) {
-        const slotRes = await api.requestSlots(pending.length);
+      if (photos.length > 0) {
+        const slotRes = await api.requestSlots(photos.length);
         if (!slotRes.ok) throw new Error(slotRes.message);
         const supabase = createClient();
-        for (let i = 0; i < pending.length; i++) {
-          const slot = slotRes.slots[i];
-          const { error: upErr } = await supabase.storage
-            .from(CHAT_BUCKET)
-            .uploadToSignedUrl(slot.path, slot.token, pending[i].blob, { contentType: "image/jpeg" });
-          if (upErr) throw new Error("사진을 올리지 못했어요. 잠시 후 다시 보내 주세요.");
-          paths.push(slot.path);
-        }
+        // 사진은 한꺼번에 올린다(차례로 올리면 장수만큼 기다린다)
+        const ups = await Promise.all(
+          photos.map((p, i) =>
+            supabase.storage
+              .from(CHAT_BUCKET)
+              .uploadToSignedUrl(slotRes.slots[i].path, slotRes.slots[i].token, p.blob, { contentType: "image/jpeg" })
+          )
+        );
+        if (ups.some((u) => u.error)) throw new Error("사진을 올리지 못했어요. 잠시 후 다시 보내 주세요.");
+        paths.push(...slotRes.slots.slice(0, photos.length).map((s) => s.path));
       }
-      const res = await api.send(text, paths);
+      const res = await api.send(body, paths);
       if (!res.ok) throw new Error(res.message);
       merge([res.message]);
-      setText("");
-      pending.forEach((p) => URL.revokeObjectURL(p.preview));
-      setPending([]);
+      photos.forEach((p) => URL.revokeObjectURL(p.preview));
       if (viewer === "admin" && status === "closed") {
         setStatus("open");
         onStatus?.("open");
       }
     } catch (e) {
+      setText((cur) => (cur ? cur : body));
+      setPending((cur) => (cur.length ? cur : photos));
       setError(e instanceof Error ? e.message : "보내지 못했어요.");
     } finally {
+      setOutbox(null);
       setSending(false);
     }
   };
@@ -329,6 +351,27 @@ export default function ChatRoom({ api, viewer, otherLabel, threadKey, header, c
             </div>
           );
         })}
+        {outbox && (
+          <div className="flex flex-col items-end" aria-busy="true">
+            <div
+              className="max-w-[85%] md:max-w-[75%] px-4 py-2.5"
+              style={{ backgroundColor: "#0B5563", color: "#F0EEE9", fontFamily: "var(--font-noto-sans-kr)", opacity: 0.7 }}
+            >
+              {outbox.body && <p className="text-[15px] leading-relaxed whitespace-pre-wrap break-words">{outbox.body}</p>}
+              {outbox.previews.length > 0 && (
+                <div className={`grid gap-1.5 ${outbox.body ? "mt-2" : ""} ${outbox.previews.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
+                  {outbox.previews.map((src) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img key={src} src={src} alt="보내는 사진" className="w-full object-cover" style={{ maxHeight: 240, minWidth: 96 }} />
+                  ))}
+                </div>
+              )}
+            </div>
+            <span className="text-[11px] mt-1" style={{ color: "#6B5C50", fontFamily: "var(--font-noto-sans-kr)" }}>
+              보내는 중…
+            </span>
+          </div>
+        )}
       </div>
 
       {inputLocked ? (
@@ -416,7 +459,7 @@ export default function ChatRoom({ api, viewer, otherLabel, threadKey, header, c
                 cursor: canSend ? "pointer" : "not-allowed",
               }}
             >
-              {sending ? "보내는 중" : "보내기"}
+              보내기
             </button>
           </div>
 

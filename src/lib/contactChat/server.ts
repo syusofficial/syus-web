@@ -181,22 +181,26 @@ export async function postMessage(
     if (typeof p !== "string" || !PATH_PATTERN.test(p) || !p.startsWith(`${thread.id}/`)) {
       return { ok: false, message: "사진 정보가 올바르지 않아요. 다시 첨부해 주세요." };
     }
-    const { data: exists } = await supabase.storage.from(CHAT_BUCKET).exists(p);
-    if (!exists) return { ok: false, message: "사진이 아직 다 올라가지 않았어요. 다시 보내 주세요." };
   }
 
-  // 1분 10건
-  if (sender === "user") {
-    const since = new Date(Date.now() - 60 * 1000).toISOString();
-    const { count } = await supabase
-      .from("contact_messages")
-      .select("id", { count: "exact", head: true })
-      .eq("thread_id", thread.id)
-      .eq("sender", "user")
-      .gte("created_at", since);
-    if ((count ?? 0) >= MESSAGES_PER_MINUTE) {
-      return { ok: false, message: "메시지를 너무 빨리 보내고 있어요. 잠시 후 이어서 보내 주세요." };
-    }
+  // 사진 존재 확인과 1분 10건 확인을 한꺼번에 — DB가 멀어(도쿄) 차례로 물으면 그만큼 느려진다
+  const since = new Date(Date.now() - 60 * 1000).toISOString();
+  const [existsList, recent] = await Promise.all([
+    Promise.all(paths.map((p) => supabase.storage.from(CHAT_BUCKET).exists(p))),
+    sender === "user"
+      ? supabase
+          .from("contact_messages")
+          .select("id", { count: "exact", head: true })
+          .eq("thread_id", thread.id)
+          .eq("sender", "user")
+          .gte("created_at", since)
+      : Promise.resolve({ count: 0 }),
+  ]);
+  if (existsList.some((r) => !r.data)) {
+    return { ok: false, message: "사진이 아직 다 올라가지 않았어요. 다시 보내 주세요." };
+  }
+  if ((recent.count ?? 0) >= MESSAGES_PER_MINUTE) {
+    return { ok: false, message: "메시지를 너무 빨리 보내고 있어요. 잠시 후 이어서 보내 주세요." };
   }
 
   const { data: inserted, error } = await supabase
@@ -233,7 +237,11 @@ export async function postMessage(
     else patch.user_notified_at = nowIso;
   }
 
-  await supabase.from("contact_threads").update(patch).eq("id", thread.id);
+  // 대화방 갱신은 화면에 답을 돌려준 뒤에 한다 — 보낸 사람이 기다릴 이유가 없는 일
+  after(async () => {
+    const { error: upErr } = await supabase.from("contact_threads").update(patch).eq("id", thread.id);
+    if (upErr) console.error("[contactChat] 대화방 갱신 실패:", upErr.message);
+  });
 
   // 문의자의 첫 메시지 → 접수 확인 메일(대화 링크). 비회원이 브라우저를 닫아도 돌아올 길.
   if (sender === "user" && !thread.last_message_at) {
