@@ -164,8 +164,9 @@ export default async function HomePage() {
         {hasStage && (
           <div className="pt-20 md:pt-32 pb-4 md:pb-12">
             <div className="px-6 md:px-12 lg:px-20 mb-2 md:mb-4">
+              {/* 2026-12-14 — 한 편뿐이면 포스터가 가운데에 서므로 라벨도 가운데로 맞춘다(왼쪽 라벨만 떠 보이지 않게). */}
               <p
-                className="text-[0.7rem] tracking-[0.35em] uppercase"
+                className={`text-[0.7rem] tracking-[0.35em] uppercase${streamItems.length === 1 ? " text-center" : ""}`}
                 style={{
                   fontFamily: "var(--font-inter)",
                   // 2026-08-03 색 위계 B안: 청록은 '누르는 것' 전담으로 회수.

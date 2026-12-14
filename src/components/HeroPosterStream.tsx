@@ -61,25 +61,30 @@ export default function HeroPosterStream({ items }: { items: StreamItem[] }) {
   const trackRef = useRef<HTMLDivElement>(null);
 
   const n = items.length;
+  // 2026-12-14 사장님: 공연이 하나만 남으면 왼쪽에 붙어 흐르지 말고 히어로 가운데에 놓는다.
+  //   한 편을 복제해 흘리면 같은 포스터가 줄지어 지나가 「여러 편」처럼 보이고, 데스크톱은 왼쪽에서만 맴돌았다.
+  //   → 복제·가로 흐름·손가락 스크롤을 모두 끄고 한 장만 가운데에 둔다(제자리 출렁임만 남긴다).
+  //   두 편 이상이 되면 자동으로 원래 흐름으로 돌아간다.
+  const single = n === 1;
   // 터치 모드는 여러 벌을 깔고 가운데 벌(c0)을 화면 왼쪽에 둔다. 데스크톱은 지금처럼 두 벌(c0, c1).
-  const copies = mode === "touch" ? Math.max(5, Math.ceil(TOUCH_CARD_TARGET / Math.max(n, 1))) : 2;
-  const before = mode === "touch" ? Math.floor(copies / 2) : 0;
+  const copies = single ? 1 : mode === "touch" ? Math.max(5, Math.ceil(TOUCH_CARD_TARGET / Math.max(n, 1))) : 2;
+  const before = !single && mode === "touch" ? Math.floor(copies / 2) : 0;
 
   // 터치 모드로 바뀌는 순간 — 앞쪽에 벌이 붙어 밀린 만큼 스크롤을 옮겨, 보던 그림(c0) 그대로 둔다.
   // c0 카드의 key가 바뀌지 않으므로 이미 받은 포스터 이미지도 다시 받지 않는다.
   useLayoutEffect(() => {
-    if (mode !== "touch") return;
+    if (mode !== "touch" || single) return;
     const wrap = wrapRef.current;
     const track = trackRef.current;
     if (!wrap || !track || track.children.length <= n) return;
     const setW =
       (track.children[n] as HTMLElement).offsetLeft - (track.children[0] as HTMLElement).offsetLeft;
     wrap.scrollLeft = before * setW;
-  }, [mode, n, before]);
+  }, [mode, n, before, single]);
 
   // 터치 모드 엔진 — 자동 흐름(rAF·transform) ↔ 손가락(브라우저 기본 스크롤) 주고받기
   useEffect(() => {
-    if (mode !== "touch" || n === 0) return;
+    if (mode !== "touch" || n === 0 || single) return;
     const wrap = wrapRef.current;
     const track = trackRef.current;
     if (!wrap || !track) return;
@@ -252,7 +257,7 @@ export default function HeroPosterStream({ items }: { items: StreamItem[] }) {
       track.style.transform = "";
       wrap.classList.remove("is-touch-paused");
     };
-  }, [mode, n, before]);
+  }, [mode, n, before, single]);
 
   // ── 아래는 데스크톱(hover 있는 기기) 경로 — 2026-12-03 이전 그대로 ──
   // 터치 기기 정지 — hover가 없는 폰에서는 손이 닿는 순간 흐름을 멈춘다.
@@ -285,15 +290,19 @@ export default function HeroPosterStream({ items }: { items: StreamItem[] }) {
   for (let c = -before; c < copies - before; c++) {
     items.forEach((item, i) => duplicated.push({ item, idx: c * n + i }));
   }
-  const isTouch = mode === "touch";
+  const isTouch = mode === "touch" && !single;
+  // 한 편일 때는 흐름이 없으므로 멈춤 처리도 필요 없다 — 손을 대도 아무것도 바꾸지 않는다.
+  const flowClass = single
+    ? " is-single"
+    : `${mode === "desktop" ? " is-animated" : ""}${isTouch ? " is-touch-scroll" : ""}${touchPaused ? " is-touch-paused" : ""}`;
 
   return (
     <div
       ref={wrapRef}
-      className={`hero-stream-wrapper${mode === "desktop" ? " is-animated" : ""}${isTouch ? " is-touch-scroll" : ""}${touchPaused ? " is-touch-paused" : ""}`}
-      onTouchStart={isTouch ? undefined : holdStream}
-      onTouchEnd={isTouch ? undefined : releaseStream}
-      onTouchCancel={isTouch ? undefined : releaseStream}
+      className={`hero-stream-wrapper${flowClass}`}
+      onTouchStart={isTouch || single ? undefined : holdStream}
+      onTouchEnd={isTouch || single ? undefined : releaseStream}
+      onTouchCancel={isTouch || single ? undefined : releaseStream}
     >
       <div className="hero-stream-track" ref={trackRef}>
         {duplicated.map(({ item, idx }) => {
@@ -347,7 +356,8 @@ export default function HeroPosterStream({ items }: { items: StreamItem[] }) {
                   )}
                   {/* 랭크 배지 (1~5) — 데스크톱은 첫 벌에만(예전 그대로).
                       터치 모드는 가운데 벌에서 시작하고 손으로 앞뒤 벌을 오가므로 모든 벌에 단다. */}
-                  {(isTouch || (idx >= 0 && idx < n)) && (
+                  {/* 한 편뿐일 때 「1」 순위 배지는 비교 대상이 없어 뜻이 없다 — 달지 않는다. */}
+                  {!single && (isTouch || (idx >= 0 && idx < n)) && (
                     <div className="hero-stream-rank">
                       <span style={{ fontFamily: "var(--font-cormorant)" }}>
                         {rank}
@@ -415,6 +425,18 @@ export default function HeroPosterStream({ items }: { items: StreamItem[] }) {
         .hero-stream-wrapper.is-touch-scroll::-webkit-scrollbar { display: none; }
         .hero-stream-wrapper.is-touch-scroll .hero-stream-track { will-change: transform; }
         .hero-stream-wrapper.is-touch-scroll .hero-card-bob {
+          animation: hero-card-bob 7s ease-in-out infinite alternate;
+        }
+        /* 2026-12-14 — 한 편뿐일 때: 가운데 한 장, 가장자리 흐림 없음, 제자리 출렁임만. */
+        .hero-stream-wrapper.is-single {
+          mask-image: none;
+          -webkit-mask-image: none;
+        }
+        .hero-stream-wrapper.is-single .hero-stream-track {
+          width: 100%;
+          justify-content: center;
+        }
+        .hero-stream-wrapper.is-single .hero-card-bob {
           animation: hero-card-bob 7s ease-in-out infinite alternate;
         }
         .hero-stream-wrapper.is-touch-paused .hero-stream-track,
@@ -531,7 +553,8 @@ export default function HeroPosterStream({ items }: { items: StreamItem[] }) {
           .hero-stream-wrapper.is-animated .hero-stream-track,
           .hero-stream-wrapper .hero-card-bob,
           .hero-stream-wrapper.is-animated .hero-card-bob,
-          .hero-stream-wrapper.is-touch-scroll .hero-card-bob { animation: none; }
+          .hero-stream-wrapper.is-touch-scroll .hero-card-bob,
+          .hero-stream-wrapper.is-single .hero-card-bob { animation: none; }
         }
       `}</style>
     </div>
