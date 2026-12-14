@@ -101,9 +101,11 @@ export default function MuolRegisterPrompt() {
   const [step, setStep] = useState<Step>("gate");
 
   // 등록 화면과 인증 화면에서는 아예 동작하지 않는다.
+  // 문의 채팅 화면도 뺀다 — 대화 중인 사람 앞에 창을 띄우면 입력창 아래를 가린다(2026-12-14).
   const suppressedByPath =
     !pathname?.startsWith("/muol") ||
     pathname.startsWith("/muol/performer") ||
+    pathname.startsWith("/muol/contact") ||
     pathname.startsWith("/auth");
 
   // 가입·로그인 후 보던 자리로 정확히 돌아오게 한다.
