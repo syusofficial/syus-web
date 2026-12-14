@@ -8,7 +8,14 @@ import SchoolFinder from "@/components/SchoolFinder";
 import { createClient } from "@/lib/supabase/server";
 import { InstitutionSidebar, PartnerAdSidebar } from "@/components/PartnerSidebars";
 import MobilePartnerStrip from "@/components/MobilePartnerStrip";
-import { isEnded, todayKey } from "@/lib/showFilters";
+import { isEnded, showEndKey, todayKey } from "@/lib/showFilters";
+import {
+  HomeBrowseEntrances,
+  HomeFaqPreview,
+  HomeHowItWorks,
+  HomePastStages,
+  HomeRoleDoors,
+} from "@/components/muol/HomeSections";
 import { showDateKey } from "@/lib/showDate";
 import { buildRatingMap } from "@/lib/ratings";
 import { DEPARTMENT_COUNT, SCHOOL_COUNT, REGION_ORDER } from "@/lib/universities";
@@ -87,20 +94,33 @@ export default async function HomePage() {
    * 오늘 막을 올려 한 달 가는 공연은 아래로 밀렸다. 홈 첫 화면 6칸이 이름과 다른 기준으로 채워진 셈이다.
    * 이제 시작일을 본다. 아직 막이 안 오른 공연을 임박한 순으로 앞에 두고,
    * 이미 진행 중인 공연은 최근 시작한 것부터 그 뒤에 붙인다. (showDate.ts의 함수만 쓴다) */
+  const bySoonest = (a: Show, b: Show) => {
+    const ka = showDateKey(a.schedule_start) ?? "9999-99-99";
+    const kb = showDateKey(b.schedule_start) ?? "9999-99-99";
+    const notYetA = ka >= today ? 0 : 1;
+    const notYetB = kb >= today ? 0 : 1;
+    if (notYetA !== notYetB) return notYetA - notYetB;
+    return notYetA === 0 ? ka.localeCompare(kb) : kb.localeCompare(ka);
+  };
   const upcoming = active
     .filter((s) => !featuredIds.has(s.id))
-    .sort((a, b) => {
-      const ka = showDateKey(a.schedule_start) ?? "9999-99-99";
-      const kb = showDateKey(b.schedule_start) ?? "9999-99-99";
-      const notYetA = ka >= today ? 0 : 1;
-      const notYetB = kb >= today ? 0 : 1;
-      if (notYetA !== notYetB) return notYetA - notYetB;
-      return notYetA === 0 ? ka.localeCompare(kb) : kb.localeCompare(ka);
-    })
+    .sort(bySoonest)
     .slice(0, 6);
 
   const featuredOrUpcomingIds = new Set([...featuredIds, ...upcoming.map((s) => s.id)]);
   const recent = active.filter((s) => !featuredOrUpcomingIds.has(s.id)).slice(0, 6);
+
+  /* 2026-12-14 사장님: 공연이 적을 때 빈 칸이 많아 보인다 → 공연 수에 따라 칸을 접는다.
+   * 3편 미만이면 「주목·곧 시작·최근」 세 묶음 대신 「지금 오르는 무대」 한 묶음으로 작게 두고,
+   * 남는 자리는 아래 새 구역(장르·지역 입구, 지난 무대, 자주 묻는 질문)이 채운다. 3편부터 원래 구성. */
+  const compactShows = active.length < 3;
+  const nowShowing = [...active].sort(bySoonest);
+
+  // 지난 무대 기록 띠 — 끝난 승인 공연, 최근에 막을 내린 순으로 10편
+  const pastShows = allApproved
+    .filter((s) => isEnded(s, today))
+    .sort((a, b) => (showEndKey(b) ?? "").localeCompare(showEndKey(a) ?? ""))
+    .slice(0, 10);
 
   // WebSite + Organization JSON-LD — 검색 결과 사이트링크 검색 박스 + 브랜드 카드 노출 보강
   const websiteJsonLd = {
@@ -353,103 +373,13 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* ── 정체성 띠 ── */}
-      <section
-        className="px-6 md:px-12 lg:px-20 xl:px-24 py-20 md:py-24"
-        style={{ backgroundColor: "#0B5563", color: "#F0EEE9" }}
-      >
-        {/* 2026-06-15 2차 수정: 1280 → 1800px. 본문 가독성 위해 안쪽 그리드는 두 컬럼 비율로 자연 제한. */}
-        <div className="max-w-[1800px] mx-auto">
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_1.3fr] gap-12 md:gap-20 items-start">
-            <div>
-              <p
-                className="text-xs tracking-[0.4em] uppercase mb-6"
-                /* 어두운 청록 위 자두 라벨 — 구 #C99FB1(3.64:1, AA 미달)에서 한 단계 밝게(5.19:1). */
-                style={{ fontFamily: "var(--font-inter)", color: "#E2C3CF", fontWeight: 600 }}
-              >
-                About 무대올림
-              </p>
-              <p
-                className="text-[1.5rem] sm:text-[1.85rem] md:text-[2.25rem] leading-snug font-light"
-                style={{
-                  fontFamily: "var(--font-noto-serif-kr)",
-                  color: "#F0EEE9",
-                  wordBreak: "keep-all",
-                  textWrap: "balance",
-                }}
-              >
-                대학의 막은
-                <br />
-                매주 어딘가에서 오릅니다.
-                <br />
-                <span style={{ opacity: 0.65 }}>그 무대를 당신의 동네로.</span>
-              </p>
-            </div>
-
-            <div className="space-y-7">
-              {[
-                {
-                  num: "01",
-                  title: "올린다",
-                  desc: "학생 공연자가 무대를 올리고, 운영자가 한 번 더 정성스레 다듬어 공연 페이지로 띄웁니다.",
-                },
-                {
-                  num: "02",
-                  title: "발견한다",
-                  desc: "지역 · 시기 · 장르 세 축으로 좁혀, 이번 주말 우리 동네 대학 무대를 찾아냅니다.",
-                },
-                {
-                  num: "03",
-                  title: "예약한다",
-                  desc: "공연팀에게 등록·게재 수수료를 받지 않습니다. 간편한 클릭으로 좌석을 미리 확보해 자리를 비워두지 않습니다.",
-                },
-              ].map((item) => (
-                <div
-                  key={item.num}
-                  className="grid grid-cols-[48px_1fr] gap-5 items-start pt-6"
-                  style={{ borderTop: "1px solid rgba(248, 249, 252, 0.18)" }}
-                >
-                  <span
-                    className="text-2xl"
-                    style={{
-                      fontFamily: "var(--font-cormorant)",
-                      // 어두운 청록 위 01/02/03 번호. 구 #C99FB1 + opacity 0.85 = 3.02:1로 가장 낮았다.
-                      // 밝은 자두(#E2C3CF)로 올리고 opacity도 뺀다(투명도가 대비를 그대로 갉아먹는다).
-                      color: "#E2C3CF",
-                      lineHeight: 1,
-                    }}
-                  >
-                    {item.num}
-                  </span>
-                  <div>
-                    <h3
-                      className="text-xl font-semibold mb-2"
-                      style={{ fontFamily: "var(--font-noto-serif-kr)", color: "#F0EEE9" }}
-                    >
-                      {item.title}
-                    </h3>
-                    <p
-                      className="text-sm leading-relaxed"
-                      style={{
-                        fontFamily: "var(--font-noto-sans-kr)",
-                        color: "#F0EEE9",
-                        opacity: 0.72,
-                        wordBreak: "keep-all",
-                      }}
-                    >
-                      {item.desc}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* ── 2026-12-14 개편: 역할별 세 갈래 입구 → 이용 순서 그림 안내(예전 「정체성 띠」 자리) ── */}
+      <HomeRoleDoors />
+      <HomeHowItWorks />
 
       {/* ── Shows Section ── */}
       <section
-        className="px-6 md:px-12 lg:px-16 xl:px-20 py-24 md:py-32"
+        className={`px-6 md:px-12 lg:px-16 xl:px-20 ${compactShows ? "py-16 md:py-20" : "py-24 md:py-32"}`}
         style={{ backgroundColor: "#F0EEE9" }}
       >
         {/* 2026-06-15 2차 수정: 1600 → 1800px. 사이드바 폭은 유지하고 중앙 콘텐츠가 넓어진다. */}
@@ -457,8 +387,18 @@ export default async function HomePage() {
           <div className="grid grid-cols-1 xl:grid-cols-[220px_1fr_240px] gap-8 xl:gap-10">
             <InstitutionSidebar />
 
-            <div className="space-y-20">
-              {featured.length > 0 && (
+            <div className={compactShows ? "space-y-14" : "space-y-20"}>
+              {compactShows && nowShowing.length > 0 && (
+                <SectionGroup
+                  badge="Now"
+                  title="지금 오르는 무대"
+                  shows={nowShowing}
+                  ratingMap={ratingMap}
+                  compact
+                />
+              )}
+
+              {!compactShows && featured.length > 0 && (
                 <SectionGroup
                   badge="Editor's Pick"
                   title="이번 달 주목할 만한 공연"
@@ -468,7 +408,7 @@ export default async function HomePage() {
                 />
               )}
 
-              {upcoming.length > 0 && (
+              {!compactShows && upcoming.length > 0 && (
                 <SectionGroup
                   badge="Upcoming"
                   title="곧 시작하는 공연"
@@ -477,7 +417,7 @@ export default async function HomePage() {
                 />
               )}
 
-              {recent.length > 0 && (
+              {!compactShows && recent.length > 0 && (
                 <SectionGroup
                   badge="Recent"
                   title="최근 등록"
@@ -486,7 +426,7 @@ export default async function HomePage() {
                 />
               )}
 
-              {featured.length === 0 && upcoming.length === 0 && recent.length === 0 && (
+              {active.length === 0 && (
                 <div className="text-center py-24 px-4">
                   {/* 메인에는 필터가 없다 — 이 자리는 언제나 "사이트 전체 0건" 상태다.
                       등록·문의 버튼은 아래 CTA 섹션이 이미 받고 있어 여기서는 설명만 둔다. */}
@@ -530,6 +470,11 @@ export default async function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* ── 2026-12-14 개편: 장르·지역 입구 → 지난 무대 기록 띠 → 자주 묻는 질문 ── */}
+      <HomeBrowseEntrances />
+      <HomePastStages shows={pastShows} />
+      <HomeFaqPreview />
 
       {/* ── CTA Section ──
           색 분리: Footer(Silhouette #4A3B33)와 묶이는 '갈색 밭' 방지.
@@ -603,12 +548,15 @@ function SectionGroup({
   shows,
   accent,
   ratingMap,
+  compact,
 }: {
   badge: string;
   title: string;
   shows: Show[];
   accent?: boolean;
   ratingMap: Map<string, RatingSummary>;
+  /** 공연이 적을 때 — 두 칸까지만, 폭을 좁혀 빈 칸이 늘어서지 않게 */
+  compact?: boolean;
 }) {
   return (
     <div>
@@ -635,7 +583,13 @@ function SectionGroup({
           </h2>
         </div>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-2 2xl:grid-cols-3 gap-x-6 gap-y-12">
+      <div
+        className={
+          compact
+            ? "grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-12 max-w-[760px]"
+            : "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-2 2xl:grid-cols-3 gap-x-6 gap-y-12"
+        }
+      >
         {shows.map((show) => (
           <ShowCard key={show.id} show={show} rating={ratingMap.get(show.id) ?? null} />
         ))}
