@@ -361,5 +361,8 @@ export async function purgeExpiredContactChats(): Promise<{ photosPurged: number
     threadsDeleted++;
   }
 
+  // 채팅 전 양식 문의(contacts 표)도 같은 기준 — 접수 후 3년(처리방침 제4조)
+  await supabase.from("contacts").delete().lt("created_at", threeYearsAgo);
+
   return { photosPurged, threadsDeleted };
 }

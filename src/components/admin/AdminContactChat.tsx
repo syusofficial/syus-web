@@ -101,7 +101,8 @@ export default function AdminContactChat({ onUnreadCount }: { onUnreadCount?: (n
   }
 
   return (
-    <section className="space-y-3">
+    /* 문의자 이름·이메일·대화가 보이는 자리 — 행동 분석(Clarity) 녹화에서 통째로 가린다 */
+    <section className="space-y-3" data-clarity-mask="True">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold" style={{ fontFamily: "var(--font-noto-serif-kr)", color: "#2B211C" }}>
           채팅 문의{unread > 0 ? ` · 안 읽음 ${unread}` : ""}

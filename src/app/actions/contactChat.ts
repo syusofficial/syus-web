@@ -94,7 +94,7 @@ export async function startContactThread(
   if (!EMAIL_PATTERN.test(email) || email.length > 254) return { ok: false, message: "답변을 받을 이메일을 확인해 주세요." };
   if (phone.length > 30) return { ok: false, message: "연락처를 확인해 주세요." };
   if (hasEmoji(name)) return { ok: false, message: "이름에는 이모지를 쓸 수 없어요." };
-  if (!input.privacyAgreed) return { ok: false, message: "개인정보 수집·이용에 동의해 주세요." };
+  if (!input.privacyAgreed) return { ok: false, message: "만 14세 이상 확인과 개인정보 수집·이용에 동의해 주세요." };
 
   const supabase = db();
   const dayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();

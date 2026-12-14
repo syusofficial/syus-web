@@ -151,7 +151,7 @@ export default function ContactPage() {
     e.preventDefault();
     setError("");
     if (!form.category) return setError("문의 유형을 골라 주세요.");
-    if (!privacyAgreed) return setError("개인정보 수집·이용에 동의해 주세요.");
+    if (!privacyAgreed) return setError("만 14세 이상 확인과 개인정보 수집·이용에 동의해 주세요.");
     setStarting(true);
     const res = await startContactThread({ ...form, privacyAgreed });
     setStarting(false);
@@ -408,12 +408,15 @@ export default function ContactPage() {
                   <input type="checkbox" checked={privacyAgreed} onChange={() => setPrivacyAgreed((v) => !v)} className="sr-only" />
                   <span className="text-xs leading-relaxed" style={{ fontFamily: "var(--font-noto-sans-kr)", color: "#4A3B33" }}>
                     <span style={{ color: "#A63D2F", marginRight: "4px" }}>[필수]</span>
-                    개인정보 수집·이용에 동의합니다.
+                    만 14세 이상이며, 개인정보 수집·이용에 동의합니다.
                     <br />
-                    수집 항목: 이름·이메일·문의 유형·대화 내용(필수), 연락처·첨부 사진(선택) / 이용 목적: 문의 접수 및 답변 /
-                    보유 기간: 대화 기록은 접수 후 3년, 첨부 사진은 문의가 끝난 뒤 1년
+                    수집 항목: 이름·이메일·문의 유형·대화 내용(필수), 연락처·첨부 사진(선택), 회원이면 회원 계정 연결 /
+                    이용 목적: 문의 접수·답변과 답변 알림 메일 발송 / 보유 기간: 대화 기록은 접수 후 3년, 첨부 사진은 문의가 끝난 뒤
+                    1년(끝나지 않은 문의는 접수 후 3년)이 지나면 자동 삭제
                     <br />
-                    <span style={{ color: "#5A4A3E" }}>동의를 거부하실 수 있으며, 이 경우 문의 접수가 어렵습니다.</span>{" "}
+                    <span style={{ color: "#5A4A3E" }}>
+                      동의를 거부하실 수 있으며, 이 경우 문의 접수가 어렵습니다. 만 14세 미만이시면 보호자께서 대신 문의해 주세요.
+                    </span>{" "}
                     <Link href="/privacy" target="_blank" className="underline" style={{ color: "#0B5563" }}>
                       자세히
                     </Link>

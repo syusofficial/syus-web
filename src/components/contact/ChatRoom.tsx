@@ -252,7 +252,7 @@ export default function ChatRoom({ api, viewer, otherLabel, threadKey, header, c
   return (
     <div className="flex flex-col" style={{ border: "1px solid #D4CFC1", backgroundColor: "#F7F5F0" }}>
       {header && (
-        <div className="px-4 md:px-5 py-3" style={{ borderBottom: "1px solid #D4CFC1", backgroundColor: "#F0EEE9" }}>
+        <div className="px-4 md:px-5 py-3" data-clarity-mask="True" style={{ borderBottom: "1px solid #D4CFC1", backgroundColor: "#F0EEE9" }}>
           {header}
         </div>
       )}
@@ -262,6 +262,8 @@ export default function ChatRoom({ api, viewer, otherLabel, threadKey, header, c
         role="log"
         aria-live="polite"
         aria-label="대화 내용"
+        /* 처리방침 제10조: 문의 내용은 행동 분석(Clarity) 녹화에서 가린다 — 메시지 본문·사진 임시 주소 */
+        data-clarity-mask="True"
         className="overflow-y-auto px-3 md:px-5 py-4 space-y-4"
         style={{ height: "min(58vh, 560px)", minHeight: 280 }}
       >
