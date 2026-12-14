@@ -11,11 +11,12 @@ import PageLoader from "@/components/PageLoader";
 import ShowCard from "@/components/ShowCard";
 import PasswordInput from "@/components/PasswordInput";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import MyInquiriesPanel from "@/components/contact/MyInquiriesPanel";
 import type { Profile, Show, Reservation } from "@/types";
 
-type Tab = "info" | "likes" | "recent" | "performer" | "reservations";
+type Tab = "info" | "likes" | "recent" | "performer" | "reservations" | "inquiries";
 
-const TAB_VALUES: readonly Tab[] = ["info", "likes", "recent", "performer", "reservations"];
+const TAB_VALUES: readonly Tab[] = ["info", "likes", "recent", "performer", "reservations", "inquiries"];
 
 /** 주소의 ?tab= 을 읽어 첫 탭을 정한다 — admin/page.tsx:34의 같은 함수를 그대로 따랐다.
  *  2026-09-10 점검 전에는 이 페이지만 탭 딥링크를 못 읽어서, "공연자 신청하러 가기"류 링크가
@@ -366,6 +367,7 @@ export default function MyPage() {
             { key: "likes",     label: `찜한 공연${likedShows.length ? ` (${likedShows.length})` : ""}` },
             { key: "recent",    label: `최근 본 공연${recentShows.length ? ` (${recentShows.length})` : ""}` },
             { key: "reservations", label: `내 예약${myReservations.length ? ` (${myReservations.length})` : ""}` },
+            { key: "inquiries", label: "내 문의" },
             { key: "performer", label: "공연자 신청" },
           ].map((t) => (
             <button
@@ -383,6 +385,9 @@ export default function MyPage() {
             </button>
           ))}
         </div>
+
+        {/* Tab: 내 문의 — 2026-12-14 채팅 문의 */}
+        {tab === "inquiries" && <MyInquiriesPanel />}
 
         {/* Tab: 내 정보 */}
         {tab === "info" && (

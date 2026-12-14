@@ -13,6 +13,8 @@ import {
   rejectPerformerApplication as rejectPerformerAction,
 } from "@/app/actions/performer";
 import AdminReservationsPanel from "@/components/admin/AdminReservationsPanel";
+import AdminContactChat from "@/components/admin/AdminContactChat";
+import { adminListContactThreads } from "@/app/actions/adminContactChat";
 import {
   approveShow as approveShowAction,
   rejectShow as rejectShowAction,
@@ -92,6 +94,13 @@ export default function AdminPage() {
   const [shows, setShows] = useState<Show[]>([]);
   const [members, setMembers] = useState<Profile[]>([]);
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [chatUnread, setChatUnread] = useState(0);
+  useEffect(() => {
+    // 처음 열 때 한 번 — 다른 탭에 있어도 「문의 확인」 숫자에 안 읽은 채팅이 보이게
+    adminListContactThreads()
+      .then((r) => { if (r.ok) setChatUnread(r.threads.filter((t) => t.unread).length); })
+      .catch(() => {});
+  }, []);
   const [trashedContacts, setTrashedContacts] = useState<Contact[]>([]);
   const [likes, setLikes] = useState<{ show_id: string }[]>([]);
   const [pageViews, setPageViews] = useState<{ path: string; referrer: string | null; session_id: string | null; is_admin: boolean; created_at: string }[]>([]);
@@ -596,6 +605,7 @@ export default function AdminPage() {
   // ── 통계 ──────────────────────────────────────
   const pendingShows = shows.filter((s) => s.status === "pending").length;
   const pendingContacts = contacts.filter((c) => c.status === "pending").length;
+  // 2026-12-14 채팅 문의 — 안 읽은 대화 수(채팅함이 목록을 받을 때마다 알려 준다)
   const pendingApplications = members.filter((m) => m.performer_status === "pending").length;
 
   // 공연 탭 — 상태 필터 + 검색(공연명·공연자·학과·공연장)
@@ -677,7 +687,7 @@ export default function AdminPage() {
             { key: "shows",        label: `공연 승인${pendingShows ? ` (${pendingShows})` : ""}` },
             { key: "applications", label: `공연자 신청${pendingApplications ? ` (${pendingApplications})` : ""}` },
             { key: "members",      label: "회원 관리" },
-            { key: "contacts",     label: `문의 확인${pendingContacts ? ` (${pendingContacts})` : ""}` },
+            { key: "contacts",     label: `문의 확인${pendingContacts + chatUnread ? ` (${pendingContacts + chatUnread})` : ""}` },
             { key: "reviews",      label: `후기 검토${adminReviews.filter((r) => r.status === "hidden").length ? ` (${adminReviews.filter((r) => r.status === "hidden").length})` : ""}` },
             { key: "reservations", label: `예약 관리${reservations.filter((r) => r.status !== "cancelled").length ? ` (${reservations.filter((r) => r.status !== "cancelled").length})` : ""}` },
           ] as const).map((t) => (
@@ -1134,6 +1144,11 @@ export default function AdminPage() {
             {/* ── 문의 확인 탭 ── */}
             {tab === "contacts" && (
               <div className="space-y-6">
+                {/* 2026-12-14 채팅 문의 — 새 문의는 모두 여기로 온다. 아래는 지난 양식 문의(보존). */}
+                <AdminContactChat onUnreadCount={setChatUnread} />
+                <h2 className="text-lg font-semibold pt-6" style={{ fontFamily: "var(--font-noto-serif-kr)", color: "#2B211C", borderTop: "1px solid #D4CFC1" }}>
+                  지난 양식 문의
+                </h2>
                 {/* 활성 / 휴지통 서브 토글 */}
                 <div className="flex flex-wrap gap-2 pb-3" style={{ borderBottom: "1px solid #D4CFC1" }}>
                   {([

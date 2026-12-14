@@ -25,6 +25,8 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendMail } from "@/lib/email/send";
+import { resolveAdminRecipients } from "@/lib/adminRecipients";
+import { purgeExpiredContactChats } from "@/lib/contactChat/server";
 import {
   AdminDigestEmail,
   buildAdminDigestSubject,
@@ -99,47 +101,9 @@ async function safeCount(label: string, query: () => PromiseLike<unknown>): Prom
   }
 }
 
-/**
- * 수신자 결정
- * 1) ADMIN_DIGEST_TO (쉼표 구분 다중 허용) — 최우선
- * 2) 없으면 profiles.role = 'admin' 인 회원의 이메일
- *    profiles.email이 비어 있으면 auth.users에서 한 번 더 확인한다.
- * → 환경변수를 안 넣어도 동작해야 한다.
- */
-async function resolveRecipients(admin: ReturnType<typeof createAdminClient>): Promise<string[]> {
-  const fromEnv = (process.env.ADMIN_DIGEST_TO ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (fromEnv.length > 0) return fromEnv;
-
-  try {
-    const { data, error } = await admin.from("profiles").select("id, email").eq("role", "admin");
-    if (error) {
-      console.error("[cron/admin-digest] 관리자 프로필 조회 실패:", error.message);
-      return [];
-    }
-
-    const emails: string[] = [];
-    for (const row of (data ?? []) as { id: string; email: string | null }[]) {
-      if (row.email) {
-        emails.push(row.email);
-        continue;
-      }
-      // profiles.email이 비어 있는 계정 대비 — auth.users에서 보강
-      try {
-        const { data: authUser } = await admin.auth.admin.getUserById(row.id);
-        if (authUser.user?.email) emails.push(authUser.user.email);
-      } catch {
-        // 무시 — 다른 관리자 계정으로 계속 진행
-      }
-    }
-    return [...new Set(emails)];
-  } catch (err) {
-    console.error("[cron/admin-digest] 수신자 확인 중 예외:", err instanceof Error ? err.message : err);
-    return [];
-  }
-}
+/** 수신자 결정 — src/lib/adminRecipients.ts (문의 채팅 알림과 같은 규칙, 2026-12-14 공용화) */
+const resolveRecipients = (admin: ReturnType<typeof createAdminClient>) =>
+  resolveAdminRecipients(admin, "cron/admin-digest");
 
 export async function GET(req: Request) {
   if (!isAuthorized(req)) {
@@ -155,6 +119,14 @@ export async function GET(req: Request) {
   const dateLabel = formatKstDateLabel(kstDayStart(now, 1));
 
   const failed: string[] = [];
+
+  // ── 0) 채팅 문의 보관 기간 정리(개인정보 처리방침) — 하루 한 번 여기서. 실패해도 요약 메일은 보낸다.
+  try {
+    const purged = await purgeExpiredContactChats();
+    if (purged.photosPurged || purged.threadsDeleted) console.log("[cron/admin-digest] 채팅 문의 정리:", purged);
+  } catch (err) {
+    console.warn("[cron/admin-digest] 채팅 문의 정리 실패:", err instanceof Error ? err.message : err);
+  }
 
   // ── 1) 지금 처리 대기 ─────────────────────────────────────────
   // 근거: src/app/admin/page.tsx 상단 통계 카드 + 탭 배지가 세는 것과 동일한 조건
@@ -235,7 +207,17 @@ export async function GET(req: Request) {
     return { key, label, count, unit, href: adminLink(tab) };
   };
 
+  // 2026-12-14 채팅 문의 — 문의자가 마지막으로 말하고 아직 답하지 않은 진행 중 대화
+  const waitingChats = await safeCount("답 기다리는 채팅 문의", () =>
+    admin
+      .from("contact_threads")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "open")
+      .eq("last_sender", "user")
+  );
+
   const pending = [
+    toRow("p-chats", "답 기다리는 채팅 문의", waitingChats, "건", "contacts"),
     toRow("p-shows", "승인 대기 공연", pendingShows, "건", "shows"),
     toRow("p-performers", "공연자 승인 대기", pendingPerformers, "명", "applications"),
     toRow("p-contacts", "미처리 문의", pendingContacts, "건", "contacts"),
